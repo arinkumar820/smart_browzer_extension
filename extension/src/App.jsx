@@ -9,10 +9,10 @@ import ApprovalDialog from './components/ApprovalDialog.jsx';
 import TaskResult from './components/TaskResult.jsx';
 
 const TASKS = [
-  { id: 'ask', label: 'Ask', placeholder: 'Ask a question about this webpage...' },
-  { id: 'summarize', label: 'Summarize', placeholder: 'Optional focus for the summary (or leave blank)...' },
-  { id: 'extract', label: 'Extract', placeholder: 'What should I extract? (e.g., pricing, dates, contacts)' },
-  { id: 'automate', label: 'Automate', placeholder: 'Instruct the browser agent (e.g., Enter Python in the search field)...' }
+  { id: 'ask', label: 'Ask', placeholder: 'Ask anything about this page...' },
+  { id: 'summarize', label: 'Summarize', placeholder: 'Optional focus for summary (or press Send)...' },
+  { id: 'extract', label: 'Extract', placeholder: 'What to extract? (prices, dates, contacts...)' },
+  { id: 'automate', label: 'Automate', placeholder: 'Command the page (e.g., Enter Python in search)...' }
 ];
 
 function sendExtensionMessage(type, payload) {
@@ -40,7 +40,7 @@ function formatDomain(url) {
 }
 
 export default function App() {
-  const [workspaceMode, setWorkspaceMode] = useState('single'); // 'single' | 'multi'
+  const [workspaceMode, setWorkspaceMode] = useState('single'); // 'single' | 'multi' | 'autonomous'
   const [health, setHealth] = useState(null);
   const [healthError, setHealthError] = useState('');
   const [activeTab, setActiveTab] = useState(null);
@@ -49,13 +49,13 @@ export default function App() {
   const [input, setInput] = useState('');
   const [includeScreenshot, setIncludeScreenshot] = useState(false);
   const [messages, setMessages] = useState([]);
+  const [copiedId, setCopiedId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
   const [needsPermission, setNeedsPermission] = useState(false);
   const [pendingRequest, setPendingRequest] = useState(null);
   const [agentState, setAgentState] = useState(null);
 
-  // Phase 3 Multi-Tab State
   const [eligibleTabs, setEligibleTabs] = useState([]);
   const [selectedTabIds, setSelectedTabIds] = useState([]);
   const [maxTabs, setMaxTabs] = useState(5);
@@ -76,7 +76,7 @@ export default function App() {
         setHealthError('');
       } else {
         setHealth(null);
-        setHealthError(healthRes?.error || 'Backend unreachable');
+        setHealthError(healthRes?.error || 'Backend offline (127.0.0.1:8787)');
       }
 
       if (tabRes?.ok) {
@@ -138,7 +138,7 @@ export default function App() {
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading, agentState, multiTabState]);
+  }, [messages, loading, agentState, multiTabState, autonomousState]);
 
   async function executeTask({ taskType, questionText, forceScreenshot }) {
     const trimmed = questionText.trim();
@@ -165,12 +165,7 @@ export default function App() {
 
     setMessages((prev) => [
       ...prev,
-      {
-        id: `${Date.now()}-user`,
-        role: 'user',
-        content: displayPrompt,
-        task: taskType
-      }
+      { id: `${Date.now()}-user`, role: 'user', content: displayPrompt, task: taskType }
     ]);
 
     if (questionText === input) {
@@ -187,14 +182,10 @@ export default function App() {
       });
 
       if (!res?.ok) {
-        if (res?.needsPermission) {
-          setNeedsPermission(true);
-        }
+        if (res?.needsPermission) setNeedsPermission(true);
         setErrorBanner(res?.error || 'Failed to analyze webpage.');
         setMessages((prev) => prev.slice(0, -1));
-        if (questionText === input) {
-          setInput(trimmed);
-        }
+        if (questionText === input) setInput(trimmed);
         return;
       }
 
@@ -234,7 +225,6 @@ export default function App() {
   async function startAutomation(instructionText) {
     const trimmed = instructionText.trim();
     if (!trimmed) return;
-
     setErrorBanner('');
     setNeedsPermission(false);
     setPendingRequest({ taskType: 'automate', questionText: trimmed });
@@ -392,6 +382,13 @@ export default function App() {
     }
   }
 
+  function handleCopy(id, text) {
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1500);
+    }).catch(() => {});
+  }
+
   function handleSubmit(e) {
     e.preventDefault();
     if (loading) return;
@@ -425,26 +422,64 @@ export default function App() {
   const ollamaReady = Boolean(health?.ollama?.reachable && health?.ollama?.modelAvailable);
   const currentTaskConfig = TASKS.find((t) => t.id === task) || TASKS[0];
 
+  const canClear =
+    messages.length > 0 ||
+    (agentState && agentState.status !== 'running' && agentState.status !== 'awaiting_approval') ||
+    (multiTabState && multiTabState.status !== 'extracting' && multiTabState.status !== 'analyzing') ||
+    (autonomousState && ['completed', 'failed', 'cancelled'].includes(autonomousState.status));
+
+  const isBusy =
+    loading ||
+    agentState?.status === 'running' ||
+    multiTabState?.status === 'extracting' ||
+    multiTabState?.status === 'analyzing' ||
+    ['planning', 'running', 'recovering', 'waiting_for_approval', 'paused'].includes(autonomousState?.status);
+
   return (
-    <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
-      {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-900/90 px-3.5 py-2.5">
+    <div className="flex h-screen flex-col bg-zinc-950 text-zinc-100">
+      {/* Compact Header */}
+      <header className="border-b border-white/[0.08] bg-zinc-900/70 px-3 pt-2.5 pb-2 backdrop-blur-md">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-sm shadow-emerald-500/50" />
-            <h1 className="text-sm font-semibold tracking-tight text-slate-100">
-              Local Browser AI
-            </h1>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-              100% Local
-            </span>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500/20 to-indigo-500/20 ring-1 ring-sky-400/30">
+              <svg className="h-4 w-4 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6l-5 3.6 1.9-5.8L4 8.8h6.1L12 3z" />
+              </svg>
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="truncate text-[13px] font-semibold tracking-tight text-zinc-100">
+                  Local Browser AI
+                </h1>
+                <span
+                  title="All inference stays locally on 127.0.0.1"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-emerald-300 ring-1 ring-emerald-500/25"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  Local
+                </span>
+              </div>
+              {/* Single compact connection status line */}
+              <div className="mt-0.5 flex items-center gap-2 text-[10px] text-zinc-400">
+                <span className="inline-flex items-center gap-1">
+                  <span className={`h-1.5 w-1.5 rounded-full ${backendOnline ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+                  {backendOnline ? 'Server OK' : 'Server Offline'}
+                </span>
+                <span className="text-zinc-600">•</span>
+                <span className="inline-flex items-center gap-1 truncate">
+                  <span className={`h-1.5 w-1.5 rounded-full ${ollamaReady ? 'bg-sky-400' : 'bg-amber-400'}`} />
+                  {health?.ollama?.reachable
+                    ? health.ollama.modelAvailable
+                      ? health.ollama.preferredModel
+                      : `Missing ${health.ollama.preferredModel}`
+                    : 'Ollama Offline'}
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {(messages.length > 0 ||
-              (agentState && agentState.status !== 'running' && agentState.status !== 'awaiting_approval') ||
-              (multiTabState && multiTabState.status !== 'extracting' && multiTabState.status !== 'analyzing') ||
-              (autonomousState && ['completed', 'failed', 'cancelled'].includes(autonomousState.status))) && (
+          <div className="flex shrink-0 items-center gap-1">
+            {canClear && (
               <button
                 type="button"
                 onClick={() => {
@@ -459,8 +494,8 @@ export default function App() {
                     setAutonomousState(null);
                   }
                 }}
-                className="rounded px-2 py-1 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                title="Clear conversation and finished tasks"
+                className="rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100"
+                title="Clear conversation & completed tasks"
               >
                 Clear
               </button>
@@ -471,54 +506,25 @@ export default function App() {
                 refreshStatus();
                 refreshEligibleTabs();
               }}
-              className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
-              title="Refresh local backend and active tab status"
+              className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
+              title="Refresh connection and tab info"
             >
-              Refresh
+              <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.6m14.8 2A8 8 0 004.6 9m0 0H9m11 11v-5h-.6m0 0a8 8 0 01-15.2-2M19.4 15H15" />
+              </svg>
             </button>
           </div>
         </div>
 
-        {/* Status pills */}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span
-            className={`rounded-full px-2 py-0.5 font-medium ${
-              backendOnline
-                ? 'bg-emerald-950/80 text-emerald-300 ring-1 ring-emerald-700/50'
-                : 'bg-rose-950/80 text-rose-300 ring-1 ring-rose-700/50'
-            }`}
-          >
-            Backend: {backendOnline ? '127.0.0.1:8787' : 'Offline'}
-          </span>
-
-          <span
-            className={`rounded-full px-2 py-0.5 font-medium ${
-              ollamaReady
-                ? 'bg-sky-950/80 text-sky-300 ring-1 ring-sky-700/50'
-                : 'bg-amber-950/80 text-amber-300 ring-1 ring-amber-700/50'
-            }`}
-          >
-            {health?.ollama?.reachable
-              ? health.ollama.modelAvailable
-                ? `Ollama: ${health.ollama.preferredModel}`
-                : `Model missing: ${health.ollama.preferredModel}`
-              : 'Ollama: Offline'}
-          </span>
-        </div>
-
-        {healthError && (
-          <p className="mt-1.5 text-[11px] text-rose-300">{healthError}</p>
-        )}
-
-        {/* Workspace Mode Switcher: Current Page | Multi-Tab | Autonomous */}
-        <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+        {/* Workspace Mode Switcher */}
+        <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-zinc-950/80 p-1 text-[11px]">
           <button
             type="button"
             onClick={() => setWorkspaceMode('single')}
-            className={`rounded-md py-1 font-medium transition ${
+            className={`rounded-lg py-1 font-medium transition ${
               workspaceMode === 'single'
-                ? 'bg-slate-800 text-sky-300 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-zinc-800 text-white shadow-sm ring-1 ring-white/10'
+                : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
             Current Page
@@ -529,21 +535,21 @@ export default function App() {
               setWorkspaceMode('multi');
               refreshEligibleTabs();
             }}
-            className={`rounded-md py-1 font-medium transition ${
+            className={`rounded-lg py-1 font-medium transition ${
               workspaceMode === 'multi'
-                ? 'bg-slate-800 text-sky-300 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-zinc-800 text-white shadow-sm ring-1 ring-white/10'
+                : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            Multi-Tab ({selectedTabIds.length})
+            Multi-Tab {selectedTabIds.length > 0 ? `(${selectedTabIds.length})` : ''}
           </button>
           <button
             type="button"
             onClick={() => setWorkspaceMode('autonomous')}
-            className={`rounded-md py-1 font-medium transition ${
+            className={`rounded-lg py-1 font-medium transition ${
               workspaceMode === 'autonomous'
-                ? 'bg-slate-800 text-sky-300 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-zinc-800 text-white shadow-sm ring-1 ring-white/10'
+                : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
             Autonomous
@@ -551,79 +557,48 @@ export default function App() {
         </div>
       </header>
 
-      {/* Active Page Card (Single-Page Mode) */}
+      {/* Slim Active Page Strip (Single-Page Mode) */}
       {workspaceMode === 'single' && (
-        <div className="border-b border-slate-800/80 bg-slate-900/50 px-3.5 py-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="truncate text-xs font-medium text-slate-200">
-              {activeTab?.title || 'Click Refresh or send a prompt to read active tab'}
-            </p>
-            <p className="truncate text-[11px] text-slate-400">
-              {activeTab?.url ? formatDomain(activeTab.url) : 'On-demand extraction only (no passive tracking)'}
-            </p>
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-zinc-900/30 px-3.5 py-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <svg className="h-3.5 w-3.5 shrink-0 text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 010 18M12 3a14 14 0 000 18" />
+            </svg>
+            <div className="min-w-0">
+              <p className="truncate text-[11.5px] font-medium text-zinc-200">
+                {activeTab?.title || 'Ready to read active tab'}
+              </p>
+            </div>
           </div>
-          {activeTab?.restricted && (
-            <span className="shrink-0 rounded bg-amber-950 px-1.5 py-0.5 text-[10px] text-amber-300">
-              Restricted tab
-            </span>
-          )}
+          <span className="shrink-0 rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-zinc-400">
+            {activeTab?.restricted
+              ? 'Restricted'
+              : activeTab?.url
+                ? formatDomain(activeTab.url)
+                : 'On-demand'}
+          </span>
         </div>
-
-        {/* Quick Phase 1 Actions */}
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() =>
-              executeTask({
-                taskType: 'summarize',
-                questionText: '',
-                forceScreenshot: includeScreenshot
-              })
-            }
-            className="rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-          >
-            Summarize Page
-          </button>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() =>
-              executeTask({
-                taskType: 'extract',
-                questionText: 'Key facts, entities, dates, and main takeaways',
-                forceScreenshot: includeScreenshot
-              })
-            }
-            className="rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-          >
-            Extract Key Facts
-          </button>
-        </div>
-      </div>
       )}
 
-      {/* Error / Permission Banner */}
-
-      {/* Error / Permission Banner */}
-      {errorBanner && (
-        <div className="border-b border-rose-800/60 bg-rose-950/60 px-3.5 py-2 text-xs text-rose-200">
-          <p>{errorBanner}</p>
+      {/* Offline / Error / Permission Banner */}
+      {(healthError || errorBanner) && (
+        <div className="border-b border-rose-500/25 bg-rose-950/40 px-3.5 py-2 text-[11.5px] text-rose-200">
+          <p>{errorBanner || `${healthError} — Run "npm start" in backend/`}</p>
           {needsPermission && (
             <button
               type="button"
               onClick={handleGrantPermissionAndRetry}
-              className="mt-1.5 rounded bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
+              className="mt-1.5 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
             >
-              Allow Page Access & Retry
+              Allow Page Access &amp; Retry
             </button>
           )}
         </div>
       )}
 
-      {/* Main Body */}
-      <main className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
+      {/* Main Content Area */}
+      <main className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
         {workspaceMode === 'autonomous' ? (
           <>
             {autonomousState ? (
@@ -650,13 +625,30 @@ export default function App() {
                 <TaskResult state={autonomousState} onFocusTab={handleFocusTab} />
               </>
             ) : (
-              <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-300">
-                <p className="font-semibold text-slate-100">Phase 4: Autonomous Browser Agent</p>
-                <p className="mt-1.5 leading-relaxed text-slate-400">
-                  Describe a high-level goal. The local agent creates a step-by-step plan,
-                  executes browser &amp; multi-tab tools, recovers from errors, requests approval
-                  before sensitive actions, and verifies completion locally.
-                </p>
+              <div className="flex h-full flex-col justify-center px-1 py-4">
+                <div className="rounded-2xl border border-white/[0.08] bg-zinc-900/60 p-4">
+                  <p className="text-[13px] font-semibold text-zinc-100">Autonomous Agent</p>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-400">
+                    Describe a goal—the local agent creates a plan, runs browser &amp; multi-tab tools,
+                    recovers from errors, and asks approval before sensitive actions.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {[
+                      'Find all links on this page and summarize them.',
+                      'Scroll down and extract key headings.'
+                    ].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => startAutonomousTask(preset)}
+                        className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-left text-[11px] text-zinc-300 transition hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-white"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
           </>
@@ -681,11 +673,11 @@ export default function App() {
             />
 
             {!multiTabState && (
-              <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 text-xs text-slate-300">
-                <p className="font-semibold text-slate-100">Phase 3: Multi-Tab Research</p>
-                <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                  Select up to {maxTabs} open tabs above, then ask to compare products, summarize articles,
-                  or compare job requirements. Only selected tabs are read, and everything stays local.
+              <div className="rounded-2xl border border-white/[0.08] bg-zinc-900/50 p-3.5">
+                <p className="text-[12.5px] font-semibold text-zinc-100">Multi-Tab Research</p>
+                <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-400">
+                  Select up to {maxTabs} tabs above, then ask to compare products, summarize articles,
+                  or compare job requirements. Unselected tabs are never read.
                 </p>
               </div>
             )}
@@ -702,51 +694,106 @@ export default function App() {
             )}
 
             {messages.length === 0 && !agentState ? (
-              <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-300">
-                <p className="font-semibold text-slate-100">Local Webpage Assistant</p>
-                <p className="mt-1.5 leading-relaxed text-slate-400">
-                  Ask questions, summarize, extract facts, or automate actions on the active tab.
-                  All text stays strictly on your machine via local Ollama (
-                  <code className="text-sky-300">qwen3.5:4b</code>).
-                </p>
-                <ul className="mt-2.5 list-disc space-y-1 pl-4 text-[11px] text-slate-400">
-                  <li>DOM text &amp; metadata are read only when you submit a request.</li>
-                  <li>Screenshots are captured automatically if DOM text is insufficient.</li>
-                </ul>
+              <div className="flex h-full flex-col justify-center px-1 py-4">
+                <div className="rounded-2xl border border-white/[0.08] bg-zinc-900/60 p-4">
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/20">
+                    On-Demand • Zero Cloud Upload
+                  </div>
+                  <h2 className="mt-2.5 text-[14px] font-semibold tracking-tight text-zinc-100">
+                    What can I help with on this page?
+                  </h2>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-400">
+                    Read, summarize, extract structured facts, or automate clicks and forms locally with{' '}
+                    <code className="rounded bg-white/10 px-1 py-0.5 text-[11px] text-sky-300">qwen3.5:4b</code>.
+                  </p>
+
+                  {/* Quick-Action Starter Chips */}
+                  <div className="mt-3.5 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() =>
+                        executeTask({
+                          taskType: 'summarize',
+                          questionText: '',
+                          forceScreenshot: includeScreenshot
+                        })
+                      }
+                      className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-white disabled:opacity-50"
+                    >
+                      Summarize Page
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() =>
+                        executeTask({
+                          taskType: 'extract',
+                          questionText: 'Key facts, entities, dates, and main takeaways',
+                          forceScreenshot: includeScreenshot
+                        })
+                      }
+                      className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-white disabled:opacity-50"
+                    >
+                      Extract Key Facts
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setTask('ask');
+                        setInput('What are the main sections and links on this page?');
+                      }}
+                      className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-white disabled:opacity-50"
+                    >
+                      Explain Structure
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : (
               messages.map((msg) => (
                 <div
                   key={msg.id}
-                  className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+                  className={`group flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-[92%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                    className={`relative max-w-[94%] rounded-2xl px-3.5 py-2.5 text-[12.5px] leading-relaxed ${
                       msg.role === 'user'
-                        ? 'whitespace-pre-wrap bg-sky-600 text-white'
-                        : 'border border-slate-800 bg-slate-900 text-slate-100'
+                        ? 'whitespace-pre-wrap bg-sky-600 text-white shadow-sm'
+                        : 'border border-white/[0.08] bg-zinc-900/90 text-zinc-100'
                     }`}
                   >
                     {msg.role === 'assistant' ? <FormattedMessage text={msg.content} /> : msg.content}
                   </div>
 
-                  {msg.role === 'assistant' && msg.meta && (
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 px-1 text-[10px] text-slate-400">
-                      <span>{msg.meta.model}</span>
-                      <span>•</span>
-                      <span>{msg.meta.usedScreenshot ? 'DOM + Screenshot' : 'DOM text'}</span>
-                      {msg.meta.chunksProcessed > 1 && (
-                        <>
-                          <span>•</span>
-                          <span>{msg.meta.chunksProcessed} sections</span>
-                        </>
-                      )}
-                      {msg.meta.totalMs !== null && (
-                        <>
-                          <span>•</span>
-                          <span>{(msg.meta.totalMs / 1000).toFixed(1)}s</span>
-                        </>
-                      )}
+                  {msg.role === 'assistant' && (
+                    <div className="mt-1 flex w-full items-center justify-between px-1 text-[10px] text-zinc-500">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {msg.meta?.model && <span>{msg.meta.model}</span>}
+                        <span>•</span>
+                        <span>{msg.meta?.usedScreenshot ? 'DOM + Screenshot' : 'DOM text'}</span>
+                        {msg.meta?.chunksProcessed > 1 && (
+                          <>
+                            <span>•</span>
+                            <span>{msg.meta.chunksProcessed} sections</span>
+                          </>
+                        )}
+                        {msg.meta?.totalMs !== null && (
+                          <>
+                            <span>•</span>
+                            <span>{(msg.meta.totalMs / 1000).toFixed(1)}s</span>
+                          </>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(msg.id, msg.content)}
+                        className="rounded px-1.5 py-0.5 text-[10px] text-zinc-400 opacity-0 transition group-hover:opacity-100 hover:bg-white/[0.06] hover:text-zinc-200"
+                      >
+                        {copiedId === msg.id ? 'Copied' : 'Copy'}
+                      </button>
                     </div>
                   )}
                 </div>
@@ -754,7 +801,7 @@ export default function App() {
             )}
 
             {loading && (
-              <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2.5 text-xs text-slate-300">
+              <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.08] bg-zinc-900/80 px-3.5 py-2.5 text-xs text-zinc-300">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-sky-400" />
                 <span>Reading page &amp; running local inference...</span>
               </div>
@@ -765,86 +812,90 @@ export default function App() {
         <div ref={chatEndRef} />
       </main>
 
-      {/* Composer */}
-      <form onSubmit={handleSubmit} className="border-t border-slate-800 bg-slate-900/90 p-3">
-        {workspaceMode === 'single' && (
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5">
-              {TASKS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTask(item.id)}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                    task === item.id
-                      ? 'bg-sky-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+      {/* Modern Floating Composer */}
+      <form onSubmit={handleSubmit} className="border-t border-white/[0.08] bg-zinc-950/95 p-2.5">
+        <div className="rounded-2xl border border-white/10 bg-zinc-900/90 p-2 shadow-lg transition focus-within:border-sky-500/50">
+          {workspaceMode === 'single' && (
+            <div className="mb-1.5 flex items-center justify-between gap-1.5">
+              <div className="inline-flex rounded-lg bg-zinc-950/90 p-0.5 ring-1 ring-white/[0.06]">
+                {TASKS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTask(item.id)}
+                    className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition ${
+                      task === item.id
+                        ? 'bg-sky-600 text-white shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
 
-            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
-              <input
-                type="checkbox"
-                checked={includeScreenshot}
-                onChange={(e) => setIncludeScreenshot(e.target.checked)}
+              <button
+                type="button"
                 disabled={task === 'automate'}
-                className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 accent-sky-500 disabled:opacity-40"
-              />
-              <span>Screenshot</span>
-            </label>
-          </div>
-        )}
+                onClick={() => setIncludeScreenshot((v) => !v)}
+                title="Attach visible tab screenshot"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-medium transition disabled:opacity-35 ${
+                  includeScreenshot && task !== 'automate'
+                    ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                    : 'bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
+                }`}
+              >
+                <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 8a2 2 0 012-2h2l1.5-2h7L17 6h2a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V8z" />
+                  <circle cx="12" cy="13" r="3.5" />
+                </svg>
+                <span>Shot</span>
+              </button>
+            </div>
+          )}
 
-        <div className="flex items-end gap-2">
-          <textarea
-            rows={2}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              workspaceMode === 'autonomous'
-                ? 'Describe your goal (e.g., Search Python jobs and summarize top 3)...'
-                : workspaceMode === 'multi'
-                  ? `Ask across ${selectedTabIds.length} selected tab(s) (e.g., Compare prices and specs)...`
-                  : currentTaskConfig.placeholder
-            }
-            disabled={
-              loading ||
-              agentState?.status === 'running' ||
-              multiTabState?.status === 'extracting' ||
-              multiTabState?.status === 'analyzing' ||
-              ['planning', 'running', 'recovering', 'waiting_for_approval', 'paused'].includes(autonomousState?.status)
-            }
-            className="flex-1 resize-none rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none disabled:opacity-60"
-          />
-          <button
-            type="submit"
-            disabled={
-              loading ||
-              agentState?.status === 'running' ||
-              multiTabState?.status === 'extracting' ||
-              multiTabState?.status === 'analyzing' ||
-              ['planning', 'running', 'recovering', 'waiting_for_approval', 'paused'].includes(autonomousState?.status) ||
-              (workspaceMode === 'multi'
-                ? !input.trim() || selectedTabIds.length === 0
-                : workspaceMode === 'autonomous'
-                  ? !input.trim()
-                  : (task === 'ask' || task === 'extract' || task === 'automate') && !input.trim())
-            }
-            className="h-9 shrink-0 rounded-lg bg-sky-600 px-3 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {workspaceMode === 'autonomous'
-              ? 'Start'
-              : workspaceMode === 'multi'
-                ? 'Analyze'
-                : task === 'automate'
-                  ? 'Run'
-                  : 'Send'}
-          </button>
+          <div className="flex items-end gap-2">
+            <textarea
+              rows={2}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                workspaceMode === 'autonomous'
+                  ? 'Describe your goal (e.g., Find all links and summarize)...'
+                  : workspaceMode === 'multi'
+                    ? `Ask across ${selectedTabIds.length} selected tab(s)...`
+                    : currentTaskConfig.placeholder
+              }
+              disabled={isBusy}
+              className="flex-1 resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={
+                isBusy ||
+                (workspaceMode === 'multi'
+                  ? !input.trim() || selectedTabIds.length === 0
+                  : workspaceMode === 'autonomous'
+                    ? !input.trim()
+                    : (task === 'ask' || task === 'extract' || task === 'automate') && !input.trim())
+              }
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-sky-600 px-3 text-[11.5px] font-semibold text-white shadow-sm transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <span>
+                {workspaceMode === 'autonomous'
+                  ? 'Start'
+                  : workspaceMode === 'multi'
+                    ? 'Analyze'
+                    : task === 'automate'
+                      ? 'Run'
+                      : 'Send'}
+              </span>
+              <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M5 12h14m-6-6l6 6-6 6" />
+              </svg>
+            </button>
+          </div>
         </div>
       </form>
     </div>

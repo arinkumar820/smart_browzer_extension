@@ -1,0 +1,14 @@
+{
+  "name": "local-browser-ai-backend",
+  "version": "0.1.0",
+  "description": "Local-only Node.js HTTP backend for Local Browser AI (Phase 1)",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

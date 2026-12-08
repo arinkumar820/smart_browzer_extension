@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Search Result Detail - Local Browser AI</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        max-width: 720px;
+        margin: 40px auto;
+        padding: 20px;
+        line-height: 1.6;
+        color: #1e293b;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 id="result-heading">Python Automation Guide: Local Workflows</h1>
+    <p id="result-body">
+      You opened the first search result on the local Phase 2 test site.
+      Local Browser AI verified navigation via standard Chrome link clicking.
+    </p>
+    <a href="./index.html">Back to Sandbox Home</a>
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const topic = params.get('topic');
+      if (topic) {
+        document.getElementById('result-heading').textContent = `Search Result: ${topic.toUpperCase()}`;
+      }
+    </script>
+  </body>
+</html>

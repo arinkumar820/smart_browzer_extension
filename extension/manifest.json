@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Local Browser AI",
+  "version": "0.1.0",
+  "description": "Privacy-first local webpage assistant powered by Ollama and Qwen3.5 4B.",
+  "permissions": [
+    "sidePanel",
+    "activeTab",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "Open Local Browser AI"
+  }
+}
